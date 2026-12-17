@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from feedrank import FeedEngine, HeuristicRanker, Interaction, LogisticRanker, Post, Store, User
+from feedrank.ranker import TASKS, ValueModel
 from feedrank.evaluate import auc, ndcg_at_k
 from feedrank.features import FEATURE_NAMES, IDX, FeatureExtractor
 from feedrank.pipeline import compare_policies, simulate_and_train
@@ -91,6 +92,25 @@ class RankerTests(unittest.TestCase):
             m2 = LogisticRanker.load(Path(d) / "m.json")
         np.testing.assert_allclose(m.score(X[:10]), m2.score(X[:10]))
 
+    def test_value_model_weights_and_roundtrip(self):
+        rng = np.random.default_rng(1)
+        X = rng.normal(size=(3000, len(FEATURE_NAMES)))
+        Y = {t: (rng.random(3000) < 1 / (1 + np.exp(-(X[:, i] - 2)))).astype(float) for i, t in enumerate(TASKS)}
+        m = ValueModel().fit(X, Y)
+        preds = m.predict_all(X[:5])
+        expected = sum(m.weights[t] * preds[t] for t in TASKS)
+        np.testing.assert_allclose(m.score(X[:5]), expected)
+        m.set_weights({"hide": 0})
+        self.assertEqual(m.weights["hide"], 0.0)
+        for bad in ({"dislike": 1}, {"like": float("nan")}, {"like": 1e6}):
+            with self.assertRaises(ValueError):
+                m.set_weights(bad)
+        with tempfile.TemporaryDirectory() as d:
+            m.save(Path(d) / "v.json")
+            m2 = ValueModel.load(Path(d) / "v.json")
+        np.testing.assert_allclose(m.score(X[:10]), m2.score(X[:10]))
+        self.assertEqual(m2.weights["hide"], 0.0)
+
     def test_fit_rejects_single_class(self):
         with self.assertRaises(ValueError):
             LogisticRanker().fit(np.zeros((5, len(FEATURE_NAMES))), np.zeros(5))
@@ -139,19 +159,32 @@ class EndToEndTests(unittest.TestCase):
 
     def test_learned_beats_baselines(self):
         res = {p.name: p for p in compare_policies(self.result, k=10, n_users=60)}
-        self.assertGreater(res["learned"].expected_engagements, 2 * res["random"].expected_engagements)
-        self.assertGreater(res["learned"].expected_engagements, res["chronological"].expected_engagements)
-        self.assertGreater(res["learned+diversity"].author_diversity, res["learned"].author_diversity)
-        self.assertGreater(self.result.holdout_auc["learned"], 0.65)
+        learned = res["learned value model"]
+        self.assertGreater(learned.engagements, 2 * res["random"].engagements)
+        self.assertGreater(learned.value, res["chronological"].value)
+        self.assertGreater(learned.value, res["heuristic"].value)
+        self.assertLess(learned.hides, res["random"].hides)
+        self.assertGreater(res["learned value + diversity"].author_diversity, learned.author_diversity)
+        for t in TASKS:
+            self.assertGreater(self.result.head_auc[t], 0.6, t)
 
     def test_http_api(self):
-        engine = FeedEngine(self.result.world.store, self.result.model)
+        model = ValueModel(self.result.model.heads, self.result.model.weights)  # copy: test mutates weights
+        engine = FeedEngine(self.result.world.store, model)
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(engine, Clock(engine.store.clock)))
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{httpd.server_address[1]}"
         try:
             feed = json.load(urllib.request.urlopen(f"{base}/feed?user_id=u1&k=5"))
             self.assertEqual(len(feed["items"]), 5)
+            self.assertEqual(set(feed["items"][0]["predictions"]), set(TASKS))
+            self.assertTrue(feed["items"][0]["breakdown"])
+            recent = json.load(urllib.request.urlopen(f"{base}/feed?user_id=u1&k=5&mode=recent"))
+            times = [i["post"]["created_at"] for i in recent["items"]]
+            self.assertEqual(times, sorted(times, reverse=True))
+            req = urllib.request.Request(f"{base}/model/weights", method="POST", data=json.dumps({"hide": 0}).encode(),
+                                         headers={"Content-Type": "application/json"})
+            self.assertEqual(json.load(urllib.request.urlopen(req))["weights"]["hide"], 0.0)
             pid = feed["items"][0]["post"]["id"]
             req = urllib.request.Request(f"{base}/interactions", method="POST",
                                          data=json.dumps({"user_id": "u1", "post_id": pid, "kind": "like"}).encode(),

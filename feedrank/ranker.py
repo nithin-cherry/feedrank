@@ -84,6 +84,79 @@ class LogisticRanker:
         return cls.from_dict(json.loads(Path(path).read_text()))
 
 
+TASKS: tuple[str, ...] = ("like", "comment", "share", "hide")
+DEFAULT_VALUE_WEIGHTS: dict[str, float] = {"like": 1.0, "comment": 2.0, "share": 3.0, "hide": -10.0}
+MAX_ABS_WEIGHT = 100.0
+
+
+class ValueModel:
+    """Multi-task ranker: one P(action) head per task, combined by a value formula
+
+        value = sum_t  weight_t * P(t | user, post)
+
+    The heads are learned; the weights are a product decision (how much is a
+    share worth vs a like? how bad is a hide?) and can change without retraining.
+    """
+
+    name = "learned"
+
+    def __init__(self, heads: dict[str, LogisticRanker] | None = None,
+                 weights: dict[str, float] | None = None) -> None:
+        self.heads: dict[str, LogisticRanker] = heads or {}
+        self.weights: dict[str, float] = dict(DEFAULT_VALUE_WEIGHTS)
+        if weights:
+            self.set_weights(weights)
+
+    def fit(self, X: np.ndarray, Y: dict[str, np.ndarray], **kw) -> "ValueModel":
+        missing = [t for t in TASKS if t not in Y]
+        if missing:
+            raise ValueError(f"missing labels for tasks: {missing}")
+        self.heads = {t: LogisticRanker().fit(X, Y[t], **kw) for t in TASKS}
+        return self
+
+    def set_weights(self, weights: dict[str, float]) -> None:
+        new = dict(self.weights)
+        for t, w in weights.items():
+            if t not in TASKS:
+                raise ValueError(f"unknown task {t!r}; expected one of {list(TASKS)}")
+            w = float(w)
+            if not np.isfinite(w) or abs(w) > MAX_ABS_WEIGHT:
+                raise ValueError(f"weight for {t!r} must be a finite number within ±{MAX_ABS_WEIGHT:g}")
+            new[t] = w
+        self.weights = new
+
+    def predict_all(self, X: np.ndarray) -> dict[str, np.ndarray]:
+        return {t: h.score(X) for t, h in self.heads.items()}
+
+    def score(self, X: np.ndarray) -> np.ndarray:
+        preds = self.predict_all(X)
+        return sum(self.weights[t] * preds[t] for t in TASKS)
+
+    def contributions(self, x: np.ndarray) -> np.ndarray:
+        """Per-feature contribution to the value, linearized around this row:
+        d(value) ≈ sum_t w_t * p_t * (1 - p_t) * d(logit_t)."""
+        x = np.asarray(x, dtype=np.float64)
+        total = np.zeros(N_FEATURES)
+        for t, h in self.heads.items():
+            p = float(h.score(x[None, :])[0])
+            total += self.weights[t] * p * (1 - p) * h.contributions(x)
+        return total
+
+    def to_dict(self) -> dict:
+        return {"weights": self.weights, "heads": {t: h.to_dict() for t, h in self.heads.items()}}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "ValueModel":
+        return cls({t: LogisticRanker.from_dict(h) for t, h in d["heads"].items()}, d.get("weights"))
+
+    def save(self, path: str | Path) -> None:
+        Path(path).write_text(json.dumps(self.to_dict(), indent=2))
+
+    @classmethod
+    def load(cls, path: str | Path) -> "ValueModel":
+        return cls.from_dict(json.loads(Path(path).read_text()))
+
+
 class HeuristicRanker:
     """Hand-tuned linear score; a reasonable cold-start ranker before any training data."""
 

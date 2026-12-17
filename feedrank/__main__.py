@@ -10,8 +10,8 @@ import argparse
 import time
 
 from .engine import FeedEngine
-from .pipeline import compare_policies, simulate_and_train
-from .ranker import LogisticRanker
+from .pipeline import compare_policies, simulate_and_train, stats
+from .ranker import TASKS, ValueModel
 from .simulate import WorldConfig
 
 
@@ -28,21 +28,23 @@ def _config(a) -> WorldConfig:
 def cmd_demo(a) -> None:
     t = time.perf_counter()
     r = simulate_and_train(_config(a))
-    print(f"Simulated {len(r.world.store.posts)} posts, {len(r.log.y)} impressions "
-          f"({r.log.y.mean():.1%} engaged) in {time.perf_counter() - t:.1f}s\n")
+    rates = ", ".join(f"{t_} {r.log.Y[t_].mean():.1%}" for t_ in TASKS)
+    print(f"Simulated {len(r.world.store.posts)} posts, {len(r.log.ts)} impressions "
+          f"({rates}) in {time.perf_counter() - t:.1f}s\n")
 
-    print("Holdout AUC (last 20% of impressions, time split)")
+    print("Holdout AUC per prediction head (last 20% of impressions, time split)")
+    for name, v in r.head_auc.items():
+        print(f"  P({name}){'':<{9 - len(name)}} {v:.3f}")
+
+    print("\nHoldout AUC on 'engaged' (like, comment or share)")
     for name, v in r.holdout_auc.items():
         print(f"  {name:<14} {v:.3f}")
 
-    print("\nLearned weights (standardized features)")
-    for name, w in sorted(r.model.weights().items(), key=lambda kv: -abs(kv[1])):
-        print(f"  {name:<16} {w:+.3f}")
-
-    print(f"\nCounterfactual feed quality, top {a.k} (scored with the simulator's true engagement probabilities)")
-    print(f"  {'policy':<18} {'E[engagements]':>15} {'NDCG':>7} {'authors':>8} {'topics':>7}")
+    print(f"\nValue weights: {r.model.weights}")
+    print(f"\nCounterfactual feed quality, top {a.k} (scored with the simulator's true probabilities)")
+    print(f"  {'policy':<26} {'value':>7} {'engage':>7} {'hides':>6} {'NDCG':>6} {'authors':>8} {'topics':>7}")
     for p in compare_policies(r, k=a.k):
-        print(f"  {p.name:<18} {p.expected_engagements:>15.3f} {p.ndcg:>7.3f} "
+        print(f"  {p.name:<26} {p.value:>7.3f} {p.engagements:>7.3f} {p.hides:>6.3f} {p.ndcg:>6.3f} "
               f"{p.author_diversity:>8.1f} {p.topic_diversity:>7.1f}")
 
     engine = FeedEngine(r.world.store, r.model)
@@ -52,21 +54,23 @@ def cmd_demo(a) -> None:
     for i, item in enumerate(engine.get_feed(uid, k=8), 1):
         p = item.post
         print(f"  {i}. {p.id:<6} by {p.author_id:<5} [{', '.join(p.topics)}] "
-              f"score={item.score:.3f}  - {'; '.join(item.reasons) or '-'}")
+              f"value={item.score:.3f}  - {'; '.join(item.reasons) or '-'}")
 
 
 def cmd_train(a) -> None:
     r = simulate_and_train(_config(a))
     r.model.save(a.out)
-    print(f"saved model to {a.out} (holdout AUC {r.holdout_auc['learned']:.3f})")
+    aucs = ", ".join(f"{t}={v:.3f}" for t, v in r.head_auc.items())
+    print(f"saved model to {a.out} (holdout AUC {aucs})")
 
 
 def cmd_serve(a) -> None:
     from .server import serve
 
     r = simulate_and_train(_config(a))
-    model = LogisticRanker.load(a.model) if a.model else r.model
-    serve(FeedEngine(r.world.store, model), a.host, a.port)
+    model = ValueModel.load(a.model) if a.model else r.model
+    st = stats(r, compare_policies(r))
+    serve(FeedEngine(r.world.store, model), a.host, a.port, st)
 
 
 def main(argv: list[str] | None = None) -> None:

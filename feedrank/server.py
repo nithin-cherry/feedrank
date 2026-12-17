@@ -4,7 +4,9 @@
   GET  /health
   GET  /users?limit=20
   GET  /user?user_id=u1  follows, declared interests, current topic profile
-  GET  /feed?user_id=u1&k=20[&diversify=0]
+  GET  /feed?user_id=u1&k=20[&diversify=0][&mode=top|recent]
+  GET  /model            value weights + offline stats
+  POST /model/weights    {"like": 1, "comment": 2, "share": 3, "hide": -10}  (re-ranks live)
   POST /interactions  {"user_id": "u1", "post_id": "p9", "kind": "like"}
   POST /posts         {"author_id": "u1", "topics": ["ai"], "text": "..."}
 
@@ -23,8 +25,11 @@ from urllib.parse import parse_qs, urlparse
 
 from .engine import FeedEngine
 from .models import Interaction, Post
+from .ranker import DEFAULT_VALUE_WEIGHTS, TASKS, ColumnRanker
 
 INDEX_HTML = Path(__file__).parent / "web" / "index.html"
+RECENT = ColumnRanker("chronological", "recency")
+
 
 class Clock:
     def __init__(self, start_h: float) -> None:
@@ -34,7 +39,7 @@ class Clock:
         return self.start_h + (time.monotonic() - self.t0) / 3600.0
 
 
-def make_handler(engine: FeedEngine, clock: Clock):
+def make_handler(engine: FeedEngine, clock: Clock, stats: dict | None = None):
     lock = threading.Lock()
     store = engine.store
 
@@ -86,9 +91,20 @@ def make_handler(engine: FeedEngine, clock: Clock):
                     if not uid:
                         return self._send(400, {"error": "user_id is required"})
                     k = max(1, min(int(q.get("k", engine.config.k)), 100))
+                    mode = q.get("mode", "top")
+                    if mode not in ("top", "recent"):
+                        return self._send(400, {"error": "mode must be 'top' or 'recent'"})
                     with lock:
-                        items = engine.get_feed(uid, clock.now(), k, diversify_results=q.get("diversify") != "0")
-                    return self._send(200, {"user_id": uid, "items": [i.to_dict() for i in items]})
+                        if mode == "recent":
+                            items = engine.get_feed(uid, clock.now(), k, diversify_results=False, ranker=RECENT)
+                        else:
+                            items = engine.get_feed(uid, clock.now(), k, diversify_results=q.get("diversify") != "0")
+                    return self._send(200, {"user_id": uid, "mode": mode, "items": [i.to_dict() for i in items]})
+                if url.path == "/model":
+                    weights = getattr(engine.ranker, "weights", None)
+                    return self._send(200, {"tasks": list(TASKS),
+                                            "weights": weights if isinstance(weights, dict) else None,
+                                            "default_weights": DEFAULT_VALUE_WEIGHTS, "stats": stats})
                 return self._send(404, {"error": "not found"})
             except KeyError as e:
                 return self._send(404, {"error": str(e)})
@@ -113,20 +129,28 @@ def make_handler(engine: FeedEngine, clock: Clock):
                     with lock:
                         store.add_post(post)
                     return self._send(201, post.to_dict())
+                if url.path == "/model/weights":
+                    if not hasattr(engine.ranker, "set_weights"):
+                        return self._send(400, {"error": "the active ranker has no tunable weights"})
+                    if not isinstance(body, dict):
+                        return self._send(400, {"error": "body must be an object of task -> weight"})
+                    with lock:
+                        engine.ranker.set_weights(body)
+                    return self._send(200, {"weights": engine.ranker.weights})
                 return self._send(404, {"error": "not found"})
             except KeyError as e:
                 return self._send(404 if url.path in ("/interactions", "/posts") and e.args and
                                   str(e.args[0]).startswith("unknown") else 400,
                                   {"error": f"missing or unknown field: {e}"})
-            except (ValueError, json.JSONDecodeError) as e:
+            except (ValueError, TypeError, json.JSONDecodeError) as e:
                 return self._send(400, {"error": str(e)})
 
     return Handler
 
 
-def serve(engine: FeedEngine, host: str = "127.0.0.1", port: int = 8000) -> None:
+def serve(engine: FeedEngine, host: str = "127.0.0.1", port: int = 8000, stats: dict | None = None) -> None:
     clock = Clock(engine.store.clock)
-    httpd = ThreadingHTTPServer((host, port), make_handler(engine, clock))
+    httpd = ThreadingHTTPServer((host, port), make_handler(engine, clock, stats))
     print(f"feedrank API on http://{host}:{port}  (try /feed?user_id=u1)")
     try:
         httpd.serve_forever()

@@ -16,6 +16,7 @@ import numpy as np
 from .candidates import CandidateGenerator
 from .features import FeatureExtractor
 from .models import Interaction, Post, User
+from .ranker import TASKS
 from .store import Store
 
 TOPICS = ("ai", "sports", "music", "cooking", "travel", "finance",
@@ -33,12 +34,21 @@ class WorldConfig:
     seed: int = 7
 
 
+def _sig(z: float) -> float:
+    return float(1.0 / (1.0 + np.exp(-z)))
+
+
 @dataclass
 class TrainingLog:
     X: np.ndarray
-    y: np.ndarray
+    Y: dict[str, np.ndarray]  # task -> 0/1 labels, one per impression
     ts: np.ndarray
     user_ids: list[str]
+
+    @property
+    def y(self) -> np.ndarray:
+        """1 if the impression got any positive engagement (like, comment or share)."""
+        return np.maximum.reduce([self.Y["like"], self.Y["comment"], self.Y["share"]])
 
 
 class World:
@@ -53,13 +63,29 @@ class World:
         self._build_users()
 
     # -- ground truth -----------------------------------------------------
-    def true_prob(self, user_id: str, post: Post, now: float) -> float:
+    def true_probs(self, user_id: str, post: Post, now: float) -> dict[str, float]:
+        """Hidden ground truth P(action) for each task.
+
+        Each action has its own drivers, so a single engagement model can't
+        capture them all: people comment on friends' posts, share
+        high-quality posts, and hide posts far from their tastes.
+        """
         taste = self.taste[user_id]
         match = sum(taste[TOPICS.index(t)] for t in post.topics) / len(post.topics)
-        follows = post.author_id in self.store.users[user_id].follows
+        follows = float(post.author_id in self.store.users[user_id].follows)
+        q = self.quality[post.author_id]
         age = max(now - post.created_at, 0.0)
-        logit = -3.4 + 5.0 * match + 1.0 * self.quality[post.author_id] + 0.8 * follows - 0.03 * age
-        return float(1.0 / (1.0 + np.exp(-logit)))
+        base = -3.4 + 5.0 * match + 1.0 * q + 0.8 * follows - 0.03 * age
+        return {
+            "like": _sig(base),
+            "comment": _sig(base - 1.8 + 1.4 * follows),
+            "share": _sig(base - 2.4 + 0.9 * q),
+            "hide": _sig(-3.0 - 9.0 * match - 0.6 * q),
+        }
+
+    def true_prob(self, user_id: str, post: Post, now: float) -> float:
+        """P(like): kept for callers that want a single engagement probability."""
+        return self.true_probs(user_id, post, now)["like"]
 
     # -- setup ------------------------------------------------------------
     def _build_users(self) -> None:
@@ -102,7 +128,8 @@ class World:
         cfg, rng, store = self.cfg, self.rng, self.store
         gen = CandidateGenerator(store, seed=cfg.seed)
         fx = FeatureExtractor(store)
-        rows, labels, times, users = [], [], [], []
+        rows, times, users = [], [], []
+        labels: dict[str, list[float]] = {t: [] for t in TASKS}
         for h in range(1, cfg.hours + 1):
             now = float(h)
             for _ in range(rng.poisson(cfg.posts_per_hour)):
@@ -117,16 +144,17 @@ class World:
                 shown = [cands[j] for j in rng.choice(len(cands), size=n, replace=False)]
                 X = fx.extract(uid, shown, now)  # log features BEFORE outcomes
                 for post, x in zip(shown, X):
-                    p = self.true_prob(uid, post, now)
-                    engaged = rng.random() < p
+                    probs = self.true_probs(uid, post, now)
+                    out = {t: bool(rng.random() < probs[t]) for t in TASKS}
+                    if out["like"] or out["comment"] or out["share"]:
+                        out["hide"] = False  # you don't hide a post you just engaged with
                     store.record(Interaction(uid, post.id, "view", now))
-                    if engaged:
-                        kind = rng.choice(["like", "comment", "share"], p=[0.7, 0.2, 0.1])
-                        store.record(Interaction(uid, post.id, str(kind), now))
-                    elif p < 0.05 and rng.random() < 0.05:
-                        store.record(Interaction(uid, post.id, "hide", now))
+                    for t in TASKS:
+                        if out[t]:
+                            store.record(Interaction(uid, post.id, t, now))
+                        labels[t].append(1.0 if out[t] else 0.0)
                     rows.append(x)
-                    labels.append(1.0 if engaged else 0.0)
                     times.append(now)
                     users.append(uid)
-        return TrainingLog(np.array(rows), np.array(labels), np.array(times), users)
+        Y = {t: np.array(v) for t, v in labels.items()}
+        return TrainingLog(np.array(rows), Y, np.array(times), users)

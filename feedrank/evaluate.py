@@ -16,6 +16,7 @@ import numpy as np
 
 from .features import FeatureExtractor
 from .models import Post
+from .ranker import DEFAULT_VALUE_WEIGHTS, TASKS
 from .rerank import diversify
 from .simulate import TrainingLog, World
 
@@ -75,10 +76,12 @@ def diversified_policy(ranker, k: int, diversity_lambda: float = 0.3, max_per_au
 @dataclass
 class PolicyResult:
     name: str
-    expected_engagements: float  # mean over users of sum(true p) in top k
-    ndcg: float
-    author_diversity: float      # mean distinct authors in top k
-    topic_diversity: float       # mean distinct topics in top k
+    value: float          # mean over users of sum(true value) in top k (default weights, hide penalty included)
+    engagements: float    # mean expected likes + comments + shares in top k
+    hides: float          # mean expected hides in top k
+    ndcg: float           # NDCG@k with gain = true P(like) + P(comment) + P(share)
+    author_diversity: float
+    topic_diversity: float
 
 
 def evaluate_policies(world: World, policies: dict[str, Policy], n_users: int = 100,
@@ -91,18 +94,23 @@ def evaluate_policies(world: World, policies: dict[str, Policy], n_users: int = 
     users = list(rng.choice(sorted(store.users), size=min(n_users, len(store.users)), replace=False))
     gen = CandidateGenerator(store, seed=seed)
     fx = FeatureExtractor(store)
-    acc = {name: [[], [], [], []] for name in policies}
+    acc: dict[str, list[list[float]]] = {name: [[] for _ in range(6)] for name in policies}
     for uid in users:
         posts = gen.generate(uid, now)
         if len(posts) < k:
             continue
         X = fx.extract(uid, posts, now)
-        gains = np.array([world.true_prob(uid, p, now) for p in posts])
+        truth = [world.true_probs(uid, p, now) for p in posts]
+        value = np.array([sum(DEFAULT_VALUE_WEIGHTS[t] * d[t] for t in TASKS) for d in truth])
+        eng = np.array([d["like"] + d["comment"] + d["share"] for d in truth])
+        hide = np.array([d["hide"] for d in truth])
         for name, policy in policies.items():
             top = policy(posts, X)[:k]
-            g = gains[top]
-            acc[name][0].append(g.sum())
-            acc[name][1].append(ndcg_at_k(g, gains, k))
-            acc[name][2].append(len({posts[i].author_id for i in top}))
-            acc[name][3].append(len({t for i in top for t in posts[i].topics}))
+            a = acc[name]
+            a[0].append(value[top].sum())
+            a[1].append(eng[top].sum())
+            a[2].append(hide[top].sum())
+            a[3].append(ndcg_at_k(eng[top], eng, k))
+            a[4].append(len({posts[i].author_id for i in top}))
+            a[5].append(len({t for i in top for t in posts[i].topics}))
     return [PolicyResult(name, *(float(np.mean(v)) for v in vals)) for name, vals in acc.items()]

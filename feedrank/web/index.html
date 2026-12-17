@@ -8,17 +8,28 @@ body { margin: 0; background: #fff; font-family: "lucida grande", tahoma, verdan
 a { color: #3b5998; text-decoration: none; cursor: pointer; }
 a:hover { text-decoration: underline; }
 .top { background: #3b5998; border-bottom: 1px solid #133783; height: 38px; }
-.top .inner { width: 800px; margin: 0 auto; }
-.logo { float: left; color: #fff; font-size: 20px; font-weight: bold; line-height: 38px; letter-spacing: -1px; }
+.top .inner { width: 860px; margin: 0 auto; }
+.logo { float: left; color: #fff; font-size: 20px; font-weight: bold; line-height: 38px; letter-spacing: -1px; margin-right: 24px; }
+.nav { float: left; line-height: 38px; }
+.nav a { color: #fff; font-weight: bold; margin-right: 14px; }
+.nav a.on { text-decoration: underline; }
 .top .opts { float: right; color: #fff; line-height: 38px; }
-.top select { font-size: 11px; }
-.page { width: 800px; margin: 0 auto; padding-top: 12px; }
-.side { float: left; width: 180px; }
-.main { margin-left: 200px; }
+select, input, button { font-family: inherit; font-size: 11px; }
+.page { width: 860px; margin: 0 auto; padding-top: 12px; }
+.side { float: left; width: 190px; }
+.main { margin-left: 210px; }
 .box { margin-bottom: 12px; }
 .box h3 { margin: 0 0 4px; padding: 3px 5px; background: #eceff5; border-top: 1px solid #94a3c4; font-size: 11px; color: #333; }
-.box div { padding: 0 5px; line-height: 16px; }
+.box .in { padding: 0 5px; line-height: 16px; }
+.wt { width: 100%; border-collapse: collapse; }
+.wt td { padding: 1px 0; }
+.wt input { width: 44px; text-align: right; }
+.btn { background: #5b74a8; border: 1px solid #29447e; color: #fff; font-weight: bold; padding: 2px 6px; cursor: pointer; }
+.btn.grey { background: #f2f2f2; border-color: #999; color: #333; font-weight: normal; }
+.hint { color: #777; font-size: 10px; margin-top: 3px; }
 h2 { margin: 0 0 8px; padding-bottom: 4px; border-bottom: 1px solid #ccc; font-size: 13px; color: #333; }
+h2 .sort { float: right; font-size: 11px; font-weight: normal; }
+h2 .sort b { color: #333; }
 .story { border-bottom: 1px solid #e9e9e9; padding: 8px 0 8px 58px; position: relative; min-height: 50px; }
 .story.new { background: #fff9d7; }
 .pic { position: absolute; left: 0; top: 8px; width: 50px; height: 50px; background: #d8dfea; color: #3b5998;
@@ -28,33 +39,69 @@ h2 { margin: 0 0 8px; padding-bottom: 4px; border-bottom: 1px solid #ccc; font-s
 .grey { color: #999; }
 .why { color: #666; margin-top: 2px; }
 .notice { background: #fff9d7; border: 1px solid #e2c822; padding: 5px 8px; margin-bottom: 8px; display: none; }
+.bd { display: none; margin-top: 6px; background: #f7f7f7; border: 1px solid #ddd; padding: 6px 8px; }
+.bd table { border-collapse: collapse; margin-bottom: 6px; }
+.bd td, .bd th { padding: 1px 10px 1px 0; text-align: left; }
+.bd th { color: #666; font-weight: normal; border-bottom: 1px solid #ddd; }
+.r { text-align: right !important; }
+.bar { display: inline-block; height: 8px; vertical-align: middle; }
+.pos { background: #6d9b3a; }
+.neg { background: #c0392b; }
+.grid { border-collapse: collapse; width: 100%; margin-bottom: 4px; }
+.grid th { background: #eceff5; border-bottom: 1px solid #94a3c4; text-align: left; font-weight: bold; padding: 3px 6px; }
+.grid td { border-bottom: 1px solid #e9e9e9; padding: 3px 6px; }
+.grid tr.hl td { background: #fff9d7; font-weight: bold; }
+.section { margin-bottom: 16px; }
+.section p { margin: 0 0 6px; color: #555; line-height: 15px; }
+.plus { color: #3d7a17; }
+.minus { color: #b0281a; }
 </style>
 </head>
 <body>
 <div class="top"><div class="inner">
   <span class="logo">feedrank</span>
+  <span class="nav"><a id="navHome" class="on" onclick="show('home')">Home</a><a id="navStats" onclick="show('stats')">Model Stats</a></span>
   <span class="opts">Viewing as <select id="user"></select></span>
 </div></div>
 
 <div class="page">
   <div class="side">
-    <div class="box"><h3>Profile</h3><div id="profile">Loading...</div></div>
-    <div class="box"><h3>Feed settings</h3><div>
+    <div class="box"><h3>Profile</h3><div class="in" id="profile">Loading...</div></div>
+    <div class="box"><h3>Ranking weights</h3><div class="in">
+      <table class="wt" id="weights"></table>
+      <button class="btn" onclick="applyWeights()">Apply</button>
+      <button class="btn grey" onclick="resetWeights()">Defaults</button>
+      <div class="hint">value = &Sigma; weight &times; P(action).<br>Try hide = 0, or share = 20.</div>
+    </div></div>
+    <div class="box"><h3>Feed settings</h3><div class="in">
       <input type="checkbox" id="div" checked> <label for="div">Diversity re-rank</label><br>
       Show <select id="k"><option>10</option><option selected>15</option><option>25</option></select> stories
     </div></div>
   </div>
+
   <div class="main">
-    <h2>News Feed</h2>
-    <div class="notice" id="log"></div>
-    <div id="feed"></div>
+    <div id="home">
+      <h2>News Feed <span class="sort" id="sort"></span></h2>
+      <div class="notice" id="log"></div>
+      <div id="feed"></div>
+    </div>
+    <div id="stats" style="display:none">Loading...</div>
   </div>
 </div>
 
 <script>
 var prevIds = {};
+var mode = "top";
+var model = null;
+var LABEL = {
+  recency: "Freshness", followed: "You follow the author", author_affinity: "Past engagement with author",
+  topic_affinity: "Topic match", engagement_rate: "Post engagement rate", velocity: "Trending velocity",
+  popularity: "Total engagement", author_quality: "Author quality", hide_rate: "Post hide rate"
+};
 
 function el(id) { return document.getElementById(id); }
+function pct(x) { return (x * 100).toFixed(1) + "%"; }
+function num(x, d) { return (x >= 0 ? "+" : "") + x.toFixed(d === undefined ? 3 : d); }
 
 function api(path, body) {
   var opts = body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
@@ -68,10 +115,54 @@ function api(path, body) {
 
 function say(msg) { el("log").textContent = msg; el("log").style.display = msg ? "block" : "none"; }
 
+/* ---------- navigation ---------- */
+function show(view) {
+  el("home").style.display = view === "home" ? "block" : "none";
+  el("stats").style.display = view === "stats" ? "block" : "none";
+  el("navHome").className = view === "home" ? "on" : "";
+  el("navStats").className = view === "stats" ? "on" : "";
+  if (view === "stats") renderStats();
+}
+
+function setMode(m) { mode = m; prevIds = {}; say(""); renderSort(); loadFeed(); }
+function renderSort() {
+  el("sort").innerHTML = mode === "top"
+    ? "<b>Top Stories</b> &middot; <a onclick=\"setMode('recent')\">Most Recent</a>"
+    : "<a onclick=\"setMode('top')\">Top Stories</a> &middot; <b>Most Recent</b>";
+}
+
+/* ---------- data ---------- */
 function loadUsers() {
   return api("/users?limit=40").then(function (users) {
     el("user").innerHTML = users.map(function (u) { return "<option>" + u.id + "</option>"; }).join("");
   });
+}
+
+function loadModel() {
+  return api("/model").then(function (m) { model = m; renderWeights(); });
+}
+
+function renderWeights() {
+  el("weights").innerHTML = model.tasks.map(function (t) {
+    return "<tr><td>" + t + "</td><td class=r><input id='w_" + t + "' value='" + model.weights[t] + "'></td></tr>";
+  }).join("");
+}
+
+function applyWeights() {
+  var body = {};
+  model.tasks.forEach(function (t) { body[t] = parseFloat(el("w_" + t).value); });
+  api("/model/weights", body).then(function (r) {
+    model.weights = r.weights;
+    renderWeights();
+    say("Ranking weights updated: " + model.tasks.map(function (t) { return t + " " + r.weights[t]; }).join(", ") +
+        ". Feed re-ranked; stories that moved in are highlighted.");
+    if (mode !== "top") setMode("top"); else loadFeed();
+  }).catch(function (e) { say("Error: " + e.message); });
+}
+
+function resetWeights() {
+  model.tasks.forEach(function (t) { el("w_" + t).value = model.default_weights[t]; });
+  applyWeights();
 }
 
 function loadProfile() {
@@ -85,42 +176,118 @@ function loadProfile() {
   });
 }
 
+/* ---------- feed ---------- */
+function breakdownHtml(it) {
+  if (!it.predictions) return "";
+  var rows = model.tasks.map(function (t) {
+    var p = it.predictions[t], w = model.weights[t];
+    return "<tr><td>" + t + "</td><td class=r>" + pct(p) + "</td><td class=r>&times; " + w + "</td>" +
+           "<td class='r " + (w * p >= 0 ? "plus" : "minus") + "'>" + num(w * p) + "</td></tr>";
+  }).join("");
+  var max = Math.max.apply(null, it.breakdown.map(function (b) { return Math.abs(b[1]); })) || 1;
+  var feats = it.breakdown.slice(0, 6).map(function (b) {
+    var w = Math.round(Math.abs(b[1]) / max * 90);
+    return "<tr><td>" + (LABEL[b[0]] || b[0]) + "</td><td><span class='bar " + (b[1] >= 0 ? "pos" : "neg") +
+           "' style='width:" + w + "px'></span></td><td class='r " + (b[1] >= 0 ? "plus" : "minus") + "'>" + num(b[1]) + "</td></tr>";
+  }).join("");
+  return "<table><tr><th>Action</th><th class=r>P(action)</th><th class=r>Weight</th><th class=r>Value</th></tr>" + rows +
+         "<tr><td colspan=3><b>Total value</b></td><td class=r><b>" + it.score.toFixed(3) + "</b></td></tr></table>" +
+         "<b>What moved this score</b> <span class=grey>(vs. an average post)</span>" +
+         "<table>" + feats + "</table>";
+}
+
 function loadFeed() {
   var url = "/feed?user_id=" + encodeURIComponent(el("user").value) + "&k=" + el("k").value +
-            "&diversify=" + (el("div").checked ? 1 : 0);
+            "&diversify=" + (el("div").checked ? 1 : 0) + "&mode=" + mode;
   return api(url).then(function (data) {
     var hadPrev = Object.keys(prevIds).length > 0;
     var next = {};
-    el("feed").innerHTML = data.items.map(function (it) {
+    el("feed").innerHTML = data.items.map(function (it, n) {
       var p = it.post;
       next[p.id] = true;
       var cls = hadPrev && !prevIds[p.id] ? "story new" : "story";
+      var meta = mode === "top"
+        ? '#' + (n + 1) + ' &middot; value ' + it.score.toFixed(3) + ' &middot; '
+        : 'posted ' + Math.max(0, Math.round((data.items[0].post.created_at - p.created_at) * 60)) + ' min before the newest &middot; ';
       return '<div class="' + cls + '">' +
         '<div class="pic">' + p.author_id + '</div>' +
         '<a class="name">' + p.author_id + '</a> posted about ' + p.topics.join(" and ") +
         '<div class="text">' + p.text + '</div>' +
-        '<span class="grey">' + p.id + ' &middot; ' + (it.score * 100).toFixed(1) + '% chance you engage &middot; </span>' +
+        '<span class="grey">' + p.id + ' &middot; ' + meta + '</span>' +
         '<a onclick="act(\'' + p.id + '\',\'like\',\'' + p.author_id + '\')">Like</a> &middot; ' +
+        '<a onclick="act(\'' + p.id + '\',\'comment\',\'' + p.author_id + '\')">Comment</a> &middot; ' +
         '<a onclick="act(\'' + p.id + '\',\'share\',\'' + p.author_id + '\')">Share</a> &middot; ' +
         '<a onclick="act(\'' + p.id + '\',\'hide\',\'' + p.author_id + '\')">Hide</a>' +
+        (it.predictions ? ' &middot; <a onclick="toggle(\'bd_' + p.id + '\')">Score breakdown</a>' : '') +
         (it.reasons.length ? '<div class="why">Why you see this: ' + it.reasons.join(", ") + '</div>' : "") +
+        '<div class="bd" id="bd_' + p.id + '">' + breakdownHtml(it) + '</div>' +
         '</div>';
     }).join("") || "<p>No stories to show.</p>";
     prevIds = next;
   });
 }
 
+function toggle(id) { var d = el(id); d.style.display = d.style.display === "block" ? "none" : "block"; }
+
 function act(postId, kind, author) {
   var uid = el("user").value;
+  var past = { like: "liked", comment: "commented on", share: "shared", hide: "hid" }[kind];
   api("/interactions", { user_id: uid, post_id: postId, kind: "view" })
     .then(function () { return api("/interactions", { user_id: uid, post_id: postId, kind: kind }); })
     .then(function () {
       say(kind === "hide"
         ? "You hid " + postId + ". Stories from " + author + " are removed. New stories are highlighted."
-        : "You " + (kind === "like" ? "liked " : "shared ") + postId + " from " + author + ". Your feed was re-ranked. New stories are highlighted.");
+        : "You " + past + " " + postId + " from " + author + ". Your profile and affinities updated; feed re-ranked. New stories are highlighted.");
       return Promise.all([loadProfile(), loadFeed()]);
     })
     .catch(function (e) { say("Error: " + e.message); });
+}
+
+/* ---------- model stats ---------- */
+function renderStats() {
+  api("/model").then(function (m) {
+    var s = m.stats;
+    if (!s) { el("stats").innerHTML = "<p>No stats available.</p>"; return; }
+    var d = s.data;
+    var h = "<h2>Model Stats</h2>";
+
+    h += "<div class=section><b>Training data</b><p>" + d.users + " simulated users, " + d.posts + " posts and " +
+         d.impressions.toLocaleString() + " logged impressions over " + d.hours + " hours. Every impression was served at random " +
+         "(uniform exploration), so the logs are not biased by an earlier ranker. Features are logged before the outcome.</p></div>";
+
+    h += "<div class=section><b>Prediction heads</b><p>One logistic regression per action, trained on the first 80% of impressions " +
+         "by time and tested on the last 20%. AUC 0.5 is random; 1.0 is perfect.</p>" +
+         "<table class=grid><tr><th>Head</th><th class=r>Positive rate</th><th class=r>Holdout AUC</th><th class=r>Weight in value</th></tr>" +
+         m.tasks.map(function (t) {
+           return "<tr><td>P(" + t + ")</td><td class=r>" + pct(d.positive_rate[t]) + "</td><td class=r>" +
+                  s.head_auc[t].toFixed(3) + "</td><td class=r>" + m.weights[t] + "</td></tr>";
+         }).join("") + "</table></div>";
+
+    h += "<div class=section><b>Offline comparison</b><p>For 100 users at the end of the simulation, each policy ranks the same candidates. " +
+         "Its top 10 is scored with the simulator's <i>true</i> probabilities, which the model never sees.</p>" +
+         "<table class=grid><tr><th>Policy</th><th class=r>Value</th><th class=r>Engagements</th><th class=r>Hides</th>" +
+         "<th class=r>NDCG@10</th><th class=r>Authors</th><th class=r>Topics</th></tr>" +
+         s.policies.map(function (p) {
+           return "<tr" + (p.name.indexOf("learned value") === 0 ? " class=hl" : "") + "><td>" + p.name + "</td><td class=r>" +
+                  p.value.toFixed(2) + "</td><td class=r>" + p.engagements.toFixed(2) + "</td><td class=r>" + p.hides.toFixed(3) +
+                  "</td><td class=r>" + p.ndcg.toFixed(3) + "</td><td class=r>" + p.author_diversity.toFixed(1) +
+                  "</td><td class=r>" + p.topic_diversity.toFixed(1) + "</td></tr>";
+         }).join("") + "</table>" +
+         "<p>Diversity trades some value for more distinct authors and topics in the top 10.</p></div>";
+
+    var feats = Object.keys(s.feature_weights[m.tasks[0]]);
+    h += "<div class=section><b>What each head learned</b><p>Weights on standardized features. Green raises the " +
+         "probability, red lowers it. Comments lean on friendship, hides on topic mismatch.</p>" +
+         "<table class=grid><tr><th>Feature</th>" + m.tasks.map(function (t) { return "<th class=r>P(" + t + ")</th>"; }).join("") + "</tr>" +
+         feats.map(function (f) {
+           return "<tr><td>" + (LABEL[f] || f) + "</td>" + m.tasks.map(function (t) {
+             var w = s.feature_weights[t][f];
+             return "<td class='r " + (w >= 0 ? "plus" : "minus") + "'>" + num(w, 2) + "</td>";
+           }).join("") + "</tr>";
+         }).join("") + "</table></div>";
+
+    el("stats").innerHTML = h;
+  }).catch(function (e) { el("stats").textContent = "Error: " + e.message; });
 }
 
 function reset() { prevIds = {}; say(""); return Promise.all([loadProfile(), loadFeed()]); }
@@ -128,7 +295,8 @@ function reset() { prevIds = {}; say(""); return Promise.all([loadProfile(), loa
 el("user").onchange = reset;
 el("div").onchange = function () { prevIds = {}; loadFeed(); };
 el("k").onchange = function () { prevIds = {}; loadFeed(); };
-loadUsers().then(reset).catch(function (e) { say("Error: " + e.message); });
+renderSort();
+Promise.all([loadUsers(), loadModel()]).then(reset).catch(function (e) { say("Error: " + e.message); });
 </script>
 </body>
 </html>
