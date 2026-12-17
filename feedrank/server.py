@@ -1,0 +1,117 @@
+"""Tiny JSON HTTP API (stdlib only).
+
+  GET  /health
+  GET  /users?limit=20
+  GET  /feed?user_id=u1&k=20[&diversify=0]
+  POST /interactions  {"user_id": "u1", "post_id": "p9", "kind": "like"}
+  POST /posts         {"author_id": "u1", "topics": ["ai"], "text": "..."}
+
+The clock starts at the end of the simulated history and advances with
+wall time (1 real second = 1 simulated second).
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from .engine import FeedEngine
+from .models import Interaction, Post
+
+
+class Clock:
+    def __init__(self, start_h: float) -> None:
+        self.start_h, self.t0 = start_h, time.monotonic()
+
+    def now(self) -> float:
+        return self.start_h + (time.monotonic() - self.t0) / 3600.0
+
+
+def make_handler(engine: FeedEngine, clock: Clock):
+    lock = threading.Lock()
+    store = engine.store
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):  # quieter console
+            pass
+
+        def _send(self, status: int, body: dict | list) -> None:
+            data = json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _body(self) -> dict:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > 1_000_000:
+                raise ValueError("body too large")
+            return json.loads(self.rfile.read(n) or b"{}")
+
+        def do_GET(self) -> None:
+            url = urlparse(self.path)
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            try:
+                if url.path == "/health":
+                    return self._send(200, {"ok": True, "posts": len(store.posts), "users": len(store.users),
+                                            "now_h": round(clock.now(), 4)})
+                if url.path == "/users":
+                    return self._send(200, sorted(store.users, key=lambda u: int(u[1:]) if u[1:].isdigit() else 0)
+                                      [: int(q.get("limit", 20))])
+                if url.path == "/feed":
+                    uid = q.get("user_id")
+                    if not uid:
+                        return self._send(400, {"error": "user_id is required"})
+                    k = max(1, min(int(q.get("k", engine.config.k)), 100))
+                    with lock:
+                        items = engine.get_feed(uid, clock.now(), k, diversify_results=q.get("diversify") != "0")
+                    return self._send(200, {"user_id": uid, "items": [i.to_dict() for i in items]})
+                return self._send(404, {"error": "not found"})
+            except KeyError as e:
+                return self._send(404, {"error": str(e)})
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
+
+        def do_POST(self) -> None:
+            url = urlparse(self.path)
+            try:
+                body = self._body()
+                if url.path == "/interactions":
+                    it = Interaction(str(body["user_id"]), str(body["post_id"]), str(body["kind"]), clock.now())
+                    with lock:
+                        store.record(it)
+                    return self._send(201, {"ok": True})
+                if url.path == "/posts":
+                    topics = tuple(str(t) for t in body.get("topics", []))
+                    if not topics:
+                        return self._send(400, {"error": "topics must be a non-empty list"})
+                    post = Post(f"p-{uuid.uuid4().hex[:10]}", str(body["author_id"]), topics, clock.now(),
+                                str(body.get("text", "")))
+                    with lock:
+                        store.add_post(post)
+                    return self._send(201, post.to_dict())
+                return self._send(404, {"error": "not found"})
+            except KeyError as e:
+                return self._send(404 if url.path in ("/interactions", "/posts") and e.args and
+                                  str(e.args[0]).startswith("unknown") else 400,
+                                  {"error": f"missing or unknown field: {e}"})
+            except (ValueError, json.JSONDecodeError) as e:
+                return self._send(400, {"error": str(e)})
+
+    return Handler
+
+
+def serve(engine: FeedEngine, host: str = "127.0.0.1", port: int = 8000) -> None:
+    clock = Clock(engine.store.clock)
+    httpd = ThreadingHTTPServer((host, port), make_handler(engine, clock))
+    print(f"feedrank API on http://{host}:{port}  (try /feed?user_id=u1)")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
