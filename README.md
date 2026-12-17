@@ -17,7 +17,7 @@ candidates ──▶ features ──▶ score (learned model) ──▶ re-rank 
 pip install numpy
 python -m feedrank demo                 # simulate, train, evaluate, print a sample feed
 python -m feedrank train --out model.json
-python -m feedrank serve --port 8000    # JSON API
+python -m feedrank serve --port 8000    # JSON API + demo page at http://127.0.0.1:8000/
 python -m unittest discover -s tests -t .
 ```
 
@@ -25,7 +25,9 @@ API:
 
 | Method | Path | Body / query |
 |---|---|---|
+| GET | `/` | demo web page: pick a user, like/share/hide, watch the feed re-rank |
 | GET | `/health` | |
+| GET | `/user?user_id=u1` | follows, interests, live topic profile |
 | GET | `/users?limit=20` | |
 | GET | `/feed?user_id=u1&k=20` | `diversify=0` to turn re-ranking off |
 | POST | `/interactions` | `{"user_id","post_id","kind"}` (`view`/`like`/`comment`/`share`/`hide`) |

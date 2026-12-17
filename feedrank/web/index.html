@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>feedrank demo</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#6b7385; --line:#e3e6ec; --accent:#2f6fde; --bad:#c2410c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { position:sticky; top:0; z-index:1; background:var(--card); border-bottom:1px solid var(--line); padding:12px 20px;
+           display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+  h1 { font-size:17px; margin:0 12px 0 0; }
+  label { color:var(--muted); font-size:13px; display:flex; gap:6px; align-items:center; }
+  select, button { font:inherit; }
+  select { padding:4px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  main { max-width:760px; margin:0 auto; padding:18px 16px 60px; }
+  .profile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:14px; font-size:14px; }
+  .profile b { font-weight:600; }
+  .bar { display:inline-block; height:8px; background:var(--accent); border-radius:4px; vertical-align:middle; margin:0 6px 0 4px; }
+  .item { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:10px;
+          display:grid; grid-template-columns:28px 1fr auto; gap:4px 12px; transition:background .6s; }
+  .item.new { background:#eef4ff; }
+  .rank { color:var(--muted); font-variant-numeric:tabular-nums; font-weight:600; padding-top:1px; }
+  .meta { font-size:13px; color:var(--muted); }
+  .meta b { color:var(--ink); font-weight:600; }
+  .chip { display:inline-block; font-size:12px; padding:1px 8px; border-radius:10px; background:#edf0f5; margin-right:4px; }
+  .reasons { grid-column:2 / 4; font-size:13px; color:#3d4659; }
+  .reasons span:not(:last-child)::after { content:" · "; color:var(--muted); }
+  .score { font-variant-numeric:tabular-nums; font-size:13px; color:var(--muted); text-align:right; }
+  .actions { display:flex; gap:6px; justify-content:flex-end; margin-top:4px; }
+  .actions button { border:1px solid var(--line); background:#fff; border-radius:6px; padding:3px 10px; cursor:pointer; font-size:13px; }
+  .actions button:hover { border-color:var(--accent); }
+  .actions .hide:hover { border-color:var(--bad); color:var(--bad); }
+  #log { font-size:13px; color:var(--muted); min-height:18px; margin-bottom:10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>feedrank</h1>
+  <label>User <select id="user"></select></label>
+  <label><input type="checkbox" id="div" checked> Diversity re-rank</label>
+  <label>Show <select id="k"><option>10</option><option selected>15</option><option>25</option></select></label>
+</header>
+<main>
+  <div class="profile" id="profile"></div>
+  <div id="log"></div>
+  <div id="feed"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let prevIds = new Set();
+
+async function api(path, body) {
+  const res = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+async function loadUsers() {
+  const users = await api("/users?limit=40");
+  $("user").innerHTML = users.map(u => `<option value="${u.id}">${u.id}</option>`).join("");
+}
+
+async function loadProfile() {
+  const u = await api(`/user?user_id=${encodeURIComponent($("user").value)}`);
+  const top = Object.entries(u.topic_profile).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  $("profile").innerHTML =
+    `<b>${u.id}</b> follows ${u.follows.length} people · declared interests: ${Object.keys(u.interests).join(", ")}<br>` +
+    `Current topic profile: ` + top.map(([t, w]) => `${t}<span class="bar" style="width:${Math.round(w * 120)}px"></span>`).join(" ");
+}
+
+async function loadFeed() {
+  const uid = $("user").value;
+  const data = await api(`/feed?user_id=${encodeURIComponent(uid)}&k=${$("k").value}&diversify=${$("div").checked ? 1 : 0}`);
+  const ids = new Set(data.items.map(i => i.post.id));
+  $("feed").innerHTML = data.items.map((it, n) => {
+    const p = it.post;
+    const isNew = prevIds.size && !prevIds.has(p.id);
+    return `<div class="item${isNew ? " new" : ""}">
+      <div class="rank">${n + 1}</div>
+      <div><div>${p.text}</div>
+        <div class="meta"><b>${p.author_id}</b> · ${p.id} · ${p.topics.map(t => `<span class="chip">${t}</span>`).join("")}</div></div>
+      <div><div class="score">P(engage) ${(it.score * 100).toFixed(1)}%</div>
+        <div class="actions">
+          <button onclick="act('${p.id}','like','${p.author_id}')">Like</button>
+          <button onclick="act('${p.id}','share','${p.author_id}')">Share</button>
+          <button class="hide" onclick="act('${p.id}','hide','${p.author_id}')">Hide</button>
+        </div></div>
+      <div class="reasons">${it.reasons.map(r => `<span>${r}</span>`).join("") || "<span>-</span>"}</div>
+    </div>`;
+  }).join("") || "<p>No posts to show.</p>";
+  prevIds = ids;
+}
+
+async function act(postId, kind, author) {
+  const uid = $("user").value;
+  await api("/interactions", { user_id: uid, post_id: postId, kind: "view" });
+  if (kind !== "view") await api("/interactions", { user_id: uid, post_id: postId, kind });
+  $("log").textContent = kind === "hide"
+    ? `Hid ${postId}: posts by ${author} are removed from this feed. Highlighted cards are new.`
+    : `${kind === "like" ? "Liked" : "Shared"} ${postId} by ${author}: affinity and topic profile updated, feed re-ranked. Highlighted cards are new.`;
+  await Promise.all([loadProfile(), loadFeed()]);
+}
+
+async function switchUser() { prevIds = new Set(); $("log").textContent = ""; await Promise.all([loadProfile(), loadFeed()]); }
+
+$("user").onchange = switchUser;
+$("div").onchange = () => { prevIds = new Set(); loadFeed(); };
+$("k").onchange = () => { prevIds = new Set(); loadFeed(); };
+loadUsers().then(switchUser).catch(e => { $("feed").textContent = "Error: " + e.message; });
+</script>
+</body>
+</html>

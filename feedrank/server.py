@@ -1,7 +1,9 @@
 """Tiny JSON HTTP API (stdlib only).
 
+  GET  /                 demo web page
   GET  /health
   GET  /users?limit=20
+  GET  /user?user_id=u1  follows, declared interests, current topic profile
   GET  /feed?user_id=u1&k=20[&diversify=0]
   POST /interactions  {"user_id": "u1", "post_id": "p9", "kind": "like"}
   POST /posts         {"author_id": "u1", "topics": ["ai"], "text": "..."}
@@ -16,11 +18,13 @@ import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .engine import FeedEngine
 from .models import Interaction, Post
 
+INDEX_HTML = Path(__file__).parent / "web" / "index.html"
 
 class Clock:
     def __init__(self, start_h: float) -> None:
@@ -59,9 +63,24 @@ def make_handler(engine: FeedEngine, clock: Clock):
                 if url.path == "/health":
                     return self._send(200, {"ok": True, "posts": len(store.posts), "users": len(store.users),
                                             "now_h": round(clock.now(), 4)})
+                if url.path in ("/", "/index.html"):
+                    data = INDEX_HTML.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return None
                 if url.path == "/users":
-                    return self._send(200, sorted(store.users, key=lambda u: int(u[1:]) if u[1:].isdigit() else 0)
-                                      [: int(q.get("limit", 20))])
+                    ids = sorted(store.users, key=lambda u: int(u[1:]) if u[1:].isdigit() else 0)
+                    return self._send(200, [{"id": u} for u in ids[: int(q.get("limit", 20))]])
+                if url.path == "/user":
+                    uid = q.get("user_id", "")
+                    user = store.users[uid]
+                    with lock:
+                        profile = store.topic_profile(uid)
+                    return self._send(200, {"id": uid, "follows": sorted(user.follows), "interests": user.interests,
+                                            "topic_profile": profile})
                 if url.path == "/feed":
                     uid = q.get("user_id")
                     if not uid:
