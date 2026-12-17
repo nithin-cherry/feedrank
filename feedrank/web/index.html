@@ -1,115 +1,125 @@
 <!DOCTYPE html>
-<html lang="en">
+<html>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>feedrank demo</title>
+<title>Feed Ranker</title>
 <style>
-  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#6b7385; --line:#e3e6ec; --accent:#2f6fde; --bad:#c2410c; }
-  * { box-sizing: border-box; }
-  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
-  header { position:sticky; top:0; z-index:1; background:var(--card); border-bottom:1px solid var(--line); padding:12px 20px;
-           display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
-  h1 { font-size:17px; margin:0 12px 0 0; }
-  label { color:var(--muted); font-size:13px; display:flex; gap:6px; align-items:center; }
-  select, button { font:inherit; }
-  select { padding:4px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; }
-  main { max-width:760px; margin:0 auto; padding:18px 16px 60px; }
-  .profile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:14px; font-size:14px; }
-  .profile b { font-weight:600; }
-  .bar { display:inline-block; height:8px; background:var(--accent); border-radius:4px; vertical-align:middle; margin:0 6px 0 4px; }
-  .item { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:10px;
-          display:grid; grid-template-columns:28px 1fr auto; gap:4px 12px; transition:background .6s; }
-  .item.new { background:#eef4ff; }
-  .rank { color:var(--muted); font-variant-numeric:tabular-nums; font-weight:600; padding-top:1px; }
-  .meta { font-size:13px; color:var(--muted); }
-  .meta b { color:var(--ink); font-weight:600; }
-  .chip { display:inline-block; font-size:12px; padding:1px 8px; border-radius:10px; background:#edf0f5; margin-right:4px; }
-  .reasons { grid-column:2 / 4; font-size:13px; color:#3d4659; }
-  .reasons span:not(:last-child)::after { content:" · "; color:var(--muted); }
-  .score { font-variant-numeric:tabular-nums; font-size:13px; color:var(--muted); text-align:right; }
-  .actions { display:flex; gap:6px; justify-content:flex-end; margin-top:4px; }
-  .actions button { border:1px solid var(--line); background:#fff; border-radius:6px; padding:3px 10px; cursor:pointer; font-size:13px; }
-  .actions button:hover { border-color:var(--accent); }
-  .actions .hide:hover { border-color:var(--bad); color:var(--bad); }
-  #log { font-size:13px; color:var(--muted); min-height:18px; margin-bottom:10px; }
+body { margin: 0; padding: 20px; background: #3a6ea5; font-family: Tahoma, Verdana, sans-serif; font-size: 11px; }
+.window { width: 760px; margin: 0 auto; background: #ece9d8; border: 3px solid #0831d9; border-radius: 6px 6px 0 0; }
+.titlebar { background: #0a58d6; color: #fff; font-weight: bold; font-size: 12px; padding: 5px 8px; }
+.titlebar .close { float: right; background: #d9452b; border: 1px solid #fff; color: #fff; width: 16px; height: 16px;
+                   line-height: 14px; text-align: center; font-size: 11px; }
+.menubar { border-bottom: 1px solid #aca899; padding: 3px 6px; }
+.menubar span { margin-right: 12px; }
+.content { padding: 10px; }
+fieldset { border: 1px solid #aca899; margin: 0 0 10px; padding: 6px 8px; }
+legend { color: #0046d5; }
+select { font: 11px Tahoma; }
+button { font: 11px Tahoma; background: #f4f3ee; border: 1px solid #003c74; border-radius: 3px; padding: 1px 8px; cursor: pointer; }
+button:hover { border-color: #e5a033; }
+table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #7f9db9; }
+th { background: #ebeadb; border: 1px solid #c7c5b2; text-align: left; font-weight: normal; padding: 3px 4px; }
+td { border-bottom: 1px solid #eee; padding: 3px 4px; vertical-align: top; }
+tr.new td { background: #ffffe1; }
+td.num { text-align: right; }
+.why { color: #555; }
+.statusbar { border-top: 1px solid #aca899; padding: 3px 6px; color: #333; }
 </style>
 </head>
 <body>
-<header>
-  <h1>feedrank</h1>
-  <label>User <select id="user"></select></label>
-  <label><input type="checkbox" id="div" checked> Diversity re-rank</label>
-  <label>Show <select id="k"><option>10</option><option selected>15</option><option>25</option></select></label>
-</header>
-<main>
-  <div class="profile" id="profile"></div>
-  <div id="log"></div>
-  <div id="feed"></div>
-</main>
+<div class="window">
+  <div class="titlebar">Feed Ranker <span class="close">x</span></div>
+  <div class="menubar"><span>File</span><span>View</span><span>Help</span></div>
+  <div class="content">
+    <fieldset>
+      <legend>Options</legend>
+      User: <select id="user"></select>
+      &nbsp; <input type="checkbox" id="div" checked> <label for="div">Diversity re-rank</label>
+      &nbsp; Show: <select id="k"><option>10</option><option selected>15</option><option>25</option></select>
+    </fieldset>
+    <fieldset>
+      <legend>Profile</legend>
+      <div id="profile">Loading...</div>
+    </fieldset>
+    <table>
+      <tr><th>#</th><th>Post</th><th>Author</th><th>Topics</th><th>P(engage)</th><th>Why</th><th></th></tr>
+      <tbody id="feed"></tbody>
+    </table>
+  </div>
+  <div class="statusbar" id="log">Ready</div>
+</div>
 <script>
-const $ = (id) => document.getElementById(id);
-let prevIds = new Set();
+var prevIds = {};
 
-async function api(path, body) {
-  const res = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || res.statusText);
-  return data;
+function api(path, body) {
+  var opts = body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+  return fetch(path, opts).then(function (res) {
+    return res.json().then(function (data) {
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      return data;
+    });
+  });
 }
 
-async function loadUsers() {
-  const users = await api("/users?limit=40");
-  $("user").innerHTML = users.map(u => `<option value="${u.id}">${u.id}</option>`).join("");
+function el(id) { return document.getElementById(id); }
+
+function loadUsers() {
+  return api("/users?limit=40").then(function (users) {
+    el("user").innerHTML = users.map(function (u) { return "<option>" + u.id + "</option>"; }).join("");
+  });
 }
 
-async function loadProfile() {
-  const u = await api(`/user?user_id=${encodeURIComponent($("user").value)}`);
-  const top = Object.entries(u.topic_profile).sort((a, b) => b[1] - a[1]).slice(0, 5);
-  $("profile").innerHTML =
-    `<b>${u.id}</b> follows ${u.follows.length} people · declared interests: ${Object.keys(u.interests).join(", ")}<br>` +
-    `Current topic profile: ` + top.map(([t, w]) => `${t}<span class="bar" style="width:${Math.round(w * 120)}px"></span>`).join(" ");
+function loadProfile() {
+  return api("/user?user_id=" + encodeURIComponent(el("user").value)).then(function (u) {
+    var top = Object.keys(u.topic_profile).sort(function (a, b) { return u.topic_profile[b] - u.topic_profile[a]; }).slice(0, 5);
+    el("profile").innerHTML = "Follows " + u.follows.length + " people. Declared interests: " +
+      Object.keys(u.interests).join(", ") + "<br>Current topic profile: " +
+      top.map(function (t) { return t + " (" + Math.round(u.topic_profile[t] * 100) + "%)"; }).join(", ");
+  });
 }
 
-async function loadFeed() {
-  const uid = $("user").value;
-  const data = await api(`/feed?user_id=${encodeURIComponent(uid)}&k=${$("k").value}&diversify=${$("div").checked ? 1 : 0}`);
-  const ids = new Set(data.items.map(i => i.post.id));
-  $("feed").innerHTML = data.items.map((it, n) => {
-    const p = it.post;
-    const isNew = prevIds.size && !prevIds.has(p.id);
-    return `<div class="item${isNew ? " new" : ""}">
-      <div class="rank">${n + 1}</div>
-      <div><div>${p.text}</div>
-        <div class="meta"><b>${p.author_id}</b> · ${p.id} · ${p.topics.map(t => `<span class="chip">${t}</span>`).join("")}</div></div>
-      <div><div class="score">P(engage) ${(it.score * 100).toFixed(1)}%</div>
-        <div class="actions">
-          <button onclick="act('${p.id}','like','${p.author_id}')">Like</button>
-          <button onclick="act('${p.id}','share','${p.author_id}')">Share</button>
-          <button class="hide" onclick="act('${p.id}','hide','${p.author_id}')">Hide</button>
-        </div></div>
-      <div class="reasons">${it.reasons.map(r => `<span>${r}</span>`).join("") || "<span>-</span>"}</div>
-    </div>`;
-  }).join("") || "<p>No posts to show.</p>";
-  prevIds = ids;
+function loadFeed() {
+  var url = "/feed?user_id=" + encodeURIComponent(el("user").value) + "&k=" + el("k").value +
+            "&diversify=" + (el("div").checked ? 1 : 0);
+  return api(url).then(function (data) {
+    var hadPrev = Object.keys(prevIds).length > 0;
+    var next = {};
+    var rows = data.items.map(function (it, n) {
+      var p = it.post;
+      next[p.id] = true;
+      var cls = hadPrev && !prevIds[p.id] ? ' class="new"' : "";
+      return "<tr" + cls + "><td>" + (n + 1) + "</td><td>" + p.text + "<br><span class=why>" + p.id + "</span></td>" +
+        "<td>" + p.author_id + "</td><td>" + p.topics.join(", ") + "</td>" +
+        "<td class=num>" + (it.score * 100).toFixed(1) + "%</td>" +
+        "<td class=why>" + (it.reasons.join("<br>") || "-") + "</td>" +
+        "<td><button onclick=\"act('" + p.id + "','like','" + p.author_id + "')\">Like</button> " +
+        "<button onclick=\"act('" + p.id + "','share','" + p.author_id + "')\">Share</button> " +
+        "<button onclick=\"act('" + p.id + "','hide','" + p.author_id + "')\">Hide</button></td></tr>";
+    });
+    el("feed").innerHTML = rows.join("") || "<tr><td colspan=7>No posts to show.</td></tr>";
+    prevIds = next;
+  });
 }
 
-async function act(postId, kind, author) {
-  const uid = $("user").value;
-  await api("/interactions", { user_id: uid, post_id: postId, kind: "view" });
-  if (kind !== "view") await api("/interactions", { user_id: uid, post_id: postId, kind });
-  $("log").textContent = kind === "hide"
-    ? `Hid ${postId}: posts by ${author} are removed from this feed. Highlighted cards are new.`
-    : `${kind === "like" ? "Liked" : "Shared"} ${postId} by ${author}: affinity and topic profile updated, feed re-ranked. Highlighted cards are new.`;
-  await Promise.all([loadProfile(), loadFeed()]);
+function act(postId, kind, author) {
+  var uid = el("user").value;
+  api("/interactions", { user_id: uid, post_id: postId, kind: "view" })
+    .then(function () { return api("/interactions", { user_id: uid, post_id: postId, kind: kind }); })
+    .then(function () {
+      el("log").textContent = kind === "hide"
+        ? "Hid " + postId + ". Posts by " + author + " removed. New rows are yellow."
+        : (kind === "like" ? "Liked " : "Shared ") + postId + " by " + author + ". Feed re-ranked. New rows are yellow.";
+      return Promise.all([loadProfile(), loadFeed()]);
+    })
+    .catch(function (e) { el("log").textContent = "Error: " + e.message; });
 }
 
-async function switchUser() { prevIds = new Set(); $("log").textContent = ""; await Promise.all([loadProfile(), loadFeed()]); }
+function reset() { prevIds = {}; el("log").textContent = "Ready"; return Promise.all([loadProfile(), loadFeed()]); }
 
-$("user").onchange = switchUser;
-$("div").onchange = () => { prevIds = new Set(); loadFeed(); };
-$("k").onchange = () => { prevIds = new Set(); loadFeed(); };
-loadUsers().then(switchUser).catch(e => { $("feed").textContent = "Error: " + e.message; });
+el("user").onchange = reset;
+el("div").onchange = function () { prevIds = {}; loadFeed(); };
+el("k").onchange = function () { prevIds = {}; loadFeed(); };
+loadUsers().then(reset).catch(function (e) { el("log").textContent = "Error: " + e.message; });
 </script>
 </body>
 </html>
